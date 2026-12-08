@@ -1,7 +1,6 @@
 package com.seedcave;
 
 import org.lwjgl.glfw.GLFW;
-import org.lwjgl.opengl.GL11;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -27,8 +26,10 @@ public class SeedCaveClient implements ClientModInitializer {
 			KeyMapping.Category.register(Identifier.fromNamespaceAndPath("seedcave", "main"));
 
 	// Purple fill (see-through)
-	private static final float FILL_R = 0.65f, FILL_G = 0.25f, FILL_B = 0.95f;
-	private static final float FILL_ALPHA = 0.45f;
+	// Pink-purple tint
+	private static final float FILL_R = 0.85f, FILL_G = 0.4f, FILL_B = 0.95f;
+	// Low alpha: see the block through the coating
+	private static final float FILL_ALPHA = 0.22f;
 
 	@Override
 	public void onInitializeClient() {
@@ -85,22 +86,15 @@ public class SeedCaveClient implements ClientModInitializer {
 		VertexConsumer fill = consumers.getBuffer(RenderTypes.debugFilledBox());
 		PoseStack.Pose pose = matrices.last();
 
-		// Turn off depth test so cells show through terrain, then restore it.
-		GL11.glDisable(GL11.GL_DEPTH_TEST);
-		GL11.glEnable(GL11.GL_BLEND);
-		try {
-			synchronized (CaveScanCache.INSTANCE) {
-				for (AABB box : cells) {
-					drawFilledBox(pose, fill, box);
-				}
+		synchronized (CaveScanCache.INSTANCE) {
+			for (AABB box : cells) {
+				drawFilledBox(pose, fill, box);
 			}
+		}
 
-			// Flush this buffer type or nothing appears
-			if (consumers instanceof MultiBufferSource.BufferSource immediate) {
-				immediate.endBatch(RenderTypes.debugFilledBox());
-			}
-		} finally {
-			GL11.glEnable(GL11.GL_DEPTH_TEST);
+		// Flush this buffer type or nothing appears
+		if (consumers instanceof MultiBufferSource.BufferSource immediate) {
+			immediate.endBatch(RenderTypes.debugFilledBox());
 		}
 	}
 
@@ -119,9 +113,9 @@ public class SeedCaveClient implements ClientModInitializer {
 	private static void quad(PoseStack.Pose pose, VertexConsumer c,
 			float ax, float ay, float az, float bx, float by, float bz,
 			float cx, float cy, float cz, float dx, float dy, float dz) {
-		c.addVertex(pose, ax, ay, az).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
-		c.addVertex(pose, bx, by, bz).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
-		c.addVertex(pose, cx, cy, cz).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
-		c.addVertex(pose, dx, dy, dz).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
+		c.addVertex(pose, ax, ay, az).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
+		c.addVertex(pose, bx, by, bz).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
+		c.addVertex(pose, cx, cy, cz).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
+		c.addVertex(pose, dx, dy, dz).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
 	}
 }
