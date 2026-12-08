@@ -26,6 +26,10 @@ public class SeedCaveClient implements ClientModInitializer {
 	private static final KeyMapping.Category CATEGORY =
 			KeyMapping.Category.register(Identifier.fromNamespaceAndPath("seedcave", "main"));
 
+	// สีม่วงของกล่องถ้ำ (RGB) และความทึบ (0 = โปร่ง, 1 = ทึบ)
+	private static final float FILL_R = 0.6f, FILL_G = 0.2f, FILL_B = 0.9f;
+	private static final float FILL_ALPHA = 0.3f;
+
 	@Override
 	public void onInitializeClient() {
 		toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
@@ -68,10 +72,8 @@ public class SeedCaveClient implements ClientModInitializer {
 		var cells = CaveScanCache.INSTANCE.cells();
 		if (cells.isEmpty()) return;
 
-		// Camera comes from the game renderer directly (context.camera() no longer exists).
 		Vec3 cam = mc.gameRenderer.getMainCamera().position();
 
-		// Build our own stack; the world-space offset is applied manually below.
 		PoseStack matrices = new PoseStack();
 
 		MultiBufferSource consumers = context.consumers();
@@ -80,37 +82,38 @@ public class SeedCaveClient implements ClientModInitializer {
 		matrices.pushPose();
 		matrices.translate(-cam.x, -cam.y, -cam.z);
 
-		VertexConsumer lines = consumers.getBuffer(RenderTypes.lines());
-		float r = 0.2f, g = 0.85f, b = 0.75f, a = SeedCaveConfig.lineAlpha;
+		// Debug-filled render type: translucent colored quads, POSITION_COLOR vertex format
+		VertexConsumer fill = consumers.getBuffer(RenderTypes.debugFilledBox());
 		PoseStack.Pose pose = matrices.last();
 
 		synchronized (CaveScanCache.INSTANCE) {
 			for (AABB box : cells) {
-				drawBox(pose, lines, box, r, g, b, a);
+				drawFilledBox(pose, fill, box);
 			}
 		}
 
 		matrices.popPose();
 	}
 
-	/** Draws the 12 edges of an AABB as lines (no dependency on ShapeRenderer). */
-	private static void drawBox(PoseStack.Pose pose, VertexConsumer c, AABB box,
-			float r, float g, float b, float a) {
-		double x0 = box.minX, y0 = box.minY, z0 = box.minZ;
-		double x1 = box.maxX, y1 = box.maxY, z1 = box.maxZ;
-		// 12 edges: 4 along X, 4 along Y, 4 along Z
-		double[][] pts = {
-			{x0,y0,z0, x1,y0,z0}, {x0,y1,z0, x1,y1,z0}, {x0,y0,z1, x1,y0,z1}, {x0,y1,z1, x1,y1,z1},
-			{x0,y0,z0, x0,y1,z0}, {x1,y0,z0, x1,y1,z0}, {x0,y0,z1, x0,y1,z1}, {x1,y0,z1, x1,y1,z1},
-			{x0,y0,z0, x0,y0,z1}, {x1,y0,z0, x1,y0,z1}, {x0,y1,z0, x0,y1,z1}, {x1,y1,z0, x1,y1,z1}
-		};
-		for (double[] e : pts) {
-			float dx = (float) (e[3] - e[0]), dy = (float) (e[4] - e[1]), dz = (float) (e[5] - e[2]);
-			float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-			if (len == 0f) continue;
-			float nx = dx / len, ny = dy / len, nz = dz / len;
-			c.addVertex(pose, (float) e[0], (float) e[1], (float) e[2]).setColor(r, g, b, a).setNormal(pose, nx, ny, nz);
-			c.addVertex(pose, (float) e[3], (float) e[4], (float) e[5]).setColor(r, g, b, a).setNormal(pose, nx, ny, nz);
-		}
+	/** วาดกล่องทึบโปร่งแสงสีม่วง 6 หน้า (quad) */
+	private static void drawFilledBox(PoseStack.Pose pose, VertexConsumer c, AABB box) {
+		float x0 = (float) box.minX, y0 = (float) box.minY, z0 = (float) box.minZ;
+		float x1 = (float) box.maxX, y1 = (float) box.maxY, z1 = (float) box.maxZ;
+
+		quad(pose, c, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1); // bottom
+		quad(pose, c, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0); // top
+		quad(pose, c, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0); // north
+		quad(pose, c, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1); // south
+		quad(pose, c, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0); // west
+		quad(pose, c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1); // east
+	}
+
+	private static void quad(PoseStack.Pose pose, VertexConsumer c,
+			float ax, float ay, float az, float bx, float by, float bz,
+			float cx, float cy, float cz, float dx, float dy, float dz) {
+		c.addVertex(pose, ax, ay, az).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
+		c.addVertex(pose, bx, by, bz).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
+		c.addVertex(pose, cx, cy, cz).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
+		c.addVertex(pose, dx, dy, dz).setColor(FILL_R, FILL_G, FILL_B, FILL_ALPHA);
 	}
 }
