@@ -2,6 +2,7 @@ package com.seedcave;
 
 import org.lwjgl.glfw.GLFW;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -22,13 +23,12 @@ import net.minecraft.world.phys.Vec3;
 public class SeedCaveClient implements ClientModInitializer {
 	private static KeyMapping toggleKey;
 
-	/** 1.21.x KeyMapping requires a Category object, not a raw String. */
 	private static final KeyMapping.Category CATEGORY =
 			KeyMapping.Category.register(Identifier.fromNamespaceAndPath("seedcave", "main"));
 
-	// สีม่วงของกล่องถ้ำ (RGB) และความทึบ (0 = โปร่ง, 1 = ทึบ)
-	private static final float FILL_R = 0.6f, FILL_G = 0.2f, FILL_B = 0.9f;
-	private static final float FILL_ALPHA = 0.3f;
+	// Purple fill (see-through)
+	private static final float FILL_R = 0.65f, FILL_G = 0.25f, FILL_B = 0.95f;
+	private static final float FILL_ALPHA = 0.45f;
 
 	@Override
 	public void onInitializeClient() {
@@ -42,16 +42,19 @@ public class SeedCaveClient implements ClientModInitializer {
 			while (toggleKey.consumeClick()) {
 				SeedCaveConfig.enabled = !SeedCaveConfig.enabled;
 				if (client.player != null) {
+					if (SeedCaveConfig.enabled) {
+						CaveScanCache.INSTANCE.rescan(
+								client.player.blockPosition().getX(),
+								client.player.blockPosition().getY(),
+								client.player.blockPosition().getZ()
+						);
+					}
+					int n = CaveScanCache.INSTANCE.size();
 					client.player.displayClientMessage(
-							Component.literal("[SeedCave] " + (SeedCaveConfig.enabled ? "ON seed=" + SeedCaveConfig.seed : "OFF")),
+							Component.literal("[SeedCave] " + (SeedCaveConfig.enabled
+									? "ON seed=" + SeedCaveConfig.seed + " cells=" + n
+									: "OFF")),
 							true
-					);
-				}
-				if (SeedCaveConfig.enabled && client.player != null) {
-					CaveScanCache.INSTANCE.rescan(
-							client.player.blockPosition().getX(),
-							client.player.blockPosition().getY(),
-							client.player.blockPosition().getZ()
 					);
 				}
 			}
@@ -60,7 +63,6 @@ public class SeedCaveClient implements ClientModInitializer {
 			}
 		});
 
-		// 1.21.11 Fabric API: AFTER_TRANSLUCENT was replaced. END_MAIN is the closest equivalent.
 		WorldRenderEvents.END_MAIN.register(SeedCaveClient::render);
 	}
 
@@ -72,17 +74,27 @@ public class SeedCaveClient implements ClientModInitializer {
 		var cells = CaveScanCache.INSTANCE.cells();
 		if (cells.isEmpty()) return;
 
-		Vec3 cam = mc.gameRenderer.getMainCamera().position();
-
-		PoseStack matrices = new PoseStack();
-
 		MultiBufferSource consumers = context.consumers();
 		if (consumers == null) return;
 
-		matrices.pushPose();
-		matrices.translate(-cam.x, -cam.y, -cam.z);
+		// Prefer context matrix (has camera). Fallback: build from camera position.
+		PoseStack matrices = context.matrixStack();
+		boolean pushedExtra = false;
+		if (matrices == null) {
+			matrices = new PoseStack();
+			Vec3 cam = mc.gameRenderer.getMainCamera().position();
+			matrices.translate(-cam.x, -cam.y, -cam.z);
+			pushedExtra = true;
+		} else {
+			matrices.pushPose();
+			Vec3 cam = context.camera().position();
+			matrices.translate(-cam.x, -cam.y, -cam.z);
+		}
 
-		// Debug-filled render type: translucent colored quads, POSITION_COLOR vertex format
+		// Draw through terrain so surface view can see underground cells
+		RenderSystem.disableDepthTest();
+		RenderSystem.enableBlend();
+
 		VertexConsumer fill = consumers.getBuffer(RenderTypes.debugFilledBox());
 		PoseStack.Pose pose = matrices.last();
 
@@ -92,20 +104,26 @@ public class SeedCaveClient implements ClientModInitializer {
 			}
 		}
 
+		// Critical: flush this buffer type or nothing appears
+		if (consumers instanceof MultiBufferSource.BufferSource immediate) {
+			immediate.endBatch(RenderTypes.debugFilledBox());
+		}
+
+		RenderSystem.enableDepthTest();
+
 		matrices.popPose();
 	}
 
-	/** วาดกล่องทึบโปร่งแสงสีม่วง 6 หน้า (quad) */
 	private static void drawFilledBox(PoseStack.Pose pose, VertexConsumer c, AABB box) {
 		float x0 = (float) box.minX, y0 = (float) box.minY, z0 = (float) box.minZ;
 		float x1 = (float) box.maxX, y1 = (float) box.maxY, z1 = (float) box.maxZ;
 
-		quad(pose, c, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1); // bottom
-		quad(pose, c, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0); // top
-		quad(pose, c, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0); // north
-		quad(pose, c, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1); // south
-		quad(pose, c, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0); // west
-		quad(pose, c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1); // east
+		quad(pose, c, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
+		quad(pose, c, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0);
+		quad(pose, c, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0);
+		quad(pose, c, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
+		quad(pose, c, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0);
+		quad(pose, c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1);
 	}
 
 	private static void quad(PoseStack.Pose pose, VertexConsumer c,
