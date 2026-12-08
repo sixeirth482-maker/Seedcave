@@ -77,3 +77,40 @@ jobs:
         with:
           name: minecraft-signatures
           path: probe/
+
+      # Probe v2: data availability + extra signatures needed to sample finalDensity.
+      - name: Dump worldgen data availability and extra signatures
+        continue-on-error: true
+        run: |
+          mkdir -p probe
+          JAR=$(find "$HOME/.gradle/caches" -name "minecraft-merged-*.jar" 2>/dev/null | head -1)
+          echo "Jar: $JAR" > probe/data-info.txt
+          if [ -n "$JAR" ]; then
+            echo "--- worldgen data entries (noise_settings / noise) ---" >> probe/data-info.txt
+            unzip -l "$JAR" | grep -E "worldgen/(noise_settings|noise)/" >> probe/data-info.txt 2>&1 || echo "NONE FOUND in merged jar" >> probe/data-info.txt
+            echo "--- any overworld.json ---" >> probe/data-info.txt
+            unzip -l "$JAR" | grep -i "overworld" >> probe/data-info.txt 2>&1 || echo "NONE" >> probe/data-info.txt
+            CLASSES2="
+              net.minecraft.world.level.levelgen.DensityFunction\$SinglePointContext
+              net.minecraft.core.HolderGetter\$Provider
+              net.minecraft.core.HolderLookup\$Provider
+              net.minecraft.core.RegistryAccess
+              net.minecraft.world.level.levelgen.synth.NormalNoise\$NoiseParameters
+              net.minecraft.world.level.levelgen.PositionalRandomFactory
+              net.minecraft.world.level.levelgen.NoiseGeneratorSettings
+              net.minecraft.resources.RegistryDataLoader
+              net.minecraft.server.RegistryLayer
+            "
+            for c in $CLASSES2; do
+              echo "===== $c =====" >> probe/signatures-v2.txt
+              javap -p -cp "$JAR" "$c" >> probe/signatures-v2.txt 2>&1 || echo "NOT FOUND: $c" >> probe/signatures-v2.txt
+              echo "" >> probe/signatures-v2.txt
+            done
+          fi
+
+      - name: Upload signatures v2
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-signatures-v2
+          path: probe/
