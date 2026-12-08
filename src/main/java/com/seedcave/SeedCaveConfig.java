@@ -11,13 +11,13 @@ public final class SeedCaveConfig {
 	 */
 	public static double threshold = 0.28;
 
-	public static int chunkRadius = 3;
+	public static int chunkRadius = 2;
 
 	/** Raised so near-surface cavities can appear. */
-	public static int minY = -56;
+	public static int minY = -64;
 	public static int maxY = 0;   // show only y <= 0 (diamond level and below)
 
-	public static int step = 2;
+	public static int step = 3;
 
 	public static float fillAlpha = 0.22f;
 

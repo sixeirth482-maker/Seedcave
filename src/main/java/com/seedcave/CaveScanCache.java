@@ -5,11 +5,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.levelgen.DensityFunction;
 
 /**
- * Holds the last scan. Stores only the EXPOSED faces of cave cells (the walls),
- * not the cave air itself, so the overlay coats the blocks around a cavity.
+ * Holds the last scan. Stores only the EXPOSED faces of open cells (the walls),
+ * not the open space itself, so the overlay coats the blocks around a cavity.
+ * The scan runs on the integrated server thread so it never touches world
+ * generation state from another thread.
  */
 public final class CaveScanCache {
 	public static final CaveScanCache INSTANCE = new CaveScanCache();
@@ -17,6 +22,7 @@ public final class CaveScanCache {
 	/** Each entry is one quad: 4 corners x (x,y,z) = 12 doubles. */
 	private final List<double[]> faces = new ArrayList<>();
 	private int cellCount;
+	private volatile boolean busy;
 	private long lastSeed;
 	private int lastPx, lastPz, lastPy;
 	private int tickCounter;
@@ -57,58 +63,80 @@ public final class CaveScanCache {
 	}
 
 	public void rescan(int px, int py, int pz) {
-		long seed = SeedCaveConfig.seed;
+		MinecraftServer server = WorldDensity.singleplayerServer();
+		if (server == null) {
+			// Not singleplayer: nothing to read from. Clear and stop.
+			synchronized (this) {
+				faces.clear();
+				cellCount = 0;
+			}
+			return;
+		}
+		if (busy) return;
+		busy = true;
+		// Run on the server thread so density functions are only touched by their owner.
+		server.execute(() -> {
+			try {
+				scanOnServerThread(server, px, py, pz);
+			} finally {
+				busy = false;
+			}
+		});
+	}
+
+	private void scanOnServerThread(MinecraftServer server, int px, int py, int pz) {
+		DensityFunction fd = WorldDensity.finalDensity(server);
+		if (fd == null) return;
+
 		int step = Math.max(1, SeedCaveConfig.step);
 		int radius = Math.max(1, SeedCaveConfig.chunkRadius) * 16;
-		double threshold = SeedCaveConfig.threshold;
 		int minY = SeedCaveConfig.minY;
 		int maxY = SeedCaveConfig.maxY;
 
-		// Snap the grid to multiples of step so cells stay aligned between rescans
 		int xStart = Math.floorDiv(px - radius, step) * step;
 		int xEnd = px + radius;
 		int zStart = Math.floorDiv(pz - radius, step) * step;
 		int zEnd = pz + radius;
 		int yStart = Math.floorDiv(minY, step) * step;
 
-		// 1) Find every cave cell (grid-aligned origin)
-		Set<Long> cave = new HashSet<>();
+		// 1) Sample every grid point once
+		Set<Long> open = new HashSet<>();
 		List<int[]> cells = new ArrayList<>();
 		for (int x = xStart; x <= xEnd; x += step) {
 			for (int z = zStart; z <= zEnd; z += step) {
 				for (int y = yStart; y <= maxY; y += step) {
-					if (CaveNoise.isCave(seed, x, y, z, threshold)) {
+					if (WorldDensity.isOpen(fd, x, y, z)) {
 						cells.add(new int[] {x, y, z});
-						cave.add(key(x, y, z));
+						open.add(key(x, y, z));
 					}
 				}
 			}
 		}
 
-		// 2) Keep only the faces where a cave cell touches solid rock
+		// 2) Keep only faces where open space meets solid rock
 		List<double[]> next = new ArrayList<>();
+		int s = step;
 		for (int[] c : cells) {
 			int x = c[0], y = c[1], z = c[2];
-			int s = step;
-			if (!cave.contains(key(x - s, y, z))) next.add(new double[] {
-					x, y, z,  x, y, z + s,  x, y + s, z + s,  x, y + s, z});          // -X wall
-			if (!cave.contains(key(x + s, y, z))) next.add(new double[] {
-					x + s, y, z,  x + s, y + s, z,  x + s, y + s, z + s,  x + s, y, z + s}); // +X wall
-			if (!cave.contains(key(x, y - s, z))) next.add(new double[] {
-					x, y, z,  x + s, y, z,  x + s, y, z + s,  x, y, z + s});          // -Y floor
-			if (!cave.contains(key(x, y + s, z))) next.add(new double[] {
-					x, y + s, z,  x, y + s, z + s,  x + s, y + s, z + s,  x + s, y + s, z}); // +Y ceiling
-			if (!cave.contains(key(x, y, z - s))) next.add(new double[] {
-					x, y, z,  x, y + s, z,  x + s, y + s, z,  x + s, y, z});          // -Z wall
-			if (!cave.contains(key(x, y, z + s))) next.add(new double[] {
-					x, y, z + s,  x + s, y, z + s,  x + s, y + s, z + s,  x, y + s, z + s}); // +Z wall
+			if (!open.contains(key(x - s, y, z))) next.add(new double[] {
+					x, y, z,  x, y, z + s,  x, y + s, z + s,  x, y + s, z});
+			if (!open.contains(key(x + s, y, z))) next.add(new double[] {
+					x + s, y, z,  x + s, y + s, z,  x + s, y + s, z + s,  x + s, y, z + s});
+			if (!open.contains(key(x, y - s, z))) next.add(new double[] {
+					x, y, z,  x + s, y, z,  x + s, y, z + s,  x, y, z + s});
+			if (!open.contains(key(x, y + s, z))) next.add(new double[] {
+					x, y + s, z,  x, y + s, z + s,  x + s, y + s, z + s,  x + s, y + s, z});
+			if (!open.contains(key(x, y, z - s))) next.add(new double[] {
+					x, y, z,  x, y + s, z,  x + s, y + s, z,  x + s, y, z});
+			if (!open.contains(key(x, y, z + s))) next.add(new double[] {
+					x, y, z + s,  x + s, y, z + s,  x + s, y + s, z + s,  x, y + s, z + s});
 		}
 
 		synchronized (this) {
 			faces.clear();
 			faces.addAll(next);
 			cellCount = cells.size();
-			lastSeed = seed;
+			lastSeed = SeedCaveConfig.seed;
 			lastPx = px;
 			lastPy = py;
 			lastPz = pz;

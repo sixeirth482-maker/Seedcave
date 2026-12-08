@@ -42,6 +42,10 @@ public class SeedCaveClient implements ClientModInitializer {
 			while (toggleKey.consumeClick()) {
 				SeedCaveConfig.enabled = !SeedCaveConfig.enabled;
 				if (client.player != null) {
+					if (SeedCaveConfig.enabled && WorldDensity.singleplayerServer() == null) {
+						client.player.displayClientMessage(
+								Component.literal("[SeedCave] ใช้ได้เฉพาะ singleplayer ตอนนี้"), true);
+					}
 					if (SeedCaveConfig.enabled) {
 						CaveScanCache.INSTANCE.rescan(
 								client.player.blockPosition().getX(),
