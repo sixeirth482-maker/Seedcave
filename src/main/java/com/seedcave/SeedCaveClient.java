@@ -1,6 +1,9 @@
 package com.seedcave;
 
+import java.util.List;
+
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.opengl.GL11;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -16,7 +19,6 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public class SeedCaveClient implements ClientModInitializer {
@@ -25,11 +27,8 @@ public class SeedCaveClient implements ClientModInitializer {
 	private static final KeyMapping.Category CATEGORY =
 			KeyMapping.Category.register(Identifier.fromNamespaceAndPath("seedcave", "main"));
 
-	// Purple fill (see-through)
-	// Pink-purple tint
+	// Pink-purple tint (alpha comes from SeedCaveConfig.fillAlpha)
 	private static final float FILL_R = 0.85f, FILL_G = 0.4f, FILL_B = 0.95f;
-	// Low alpha: see the block through the coating
-	private static final float FILL_ALPHA = 0.22f;
 
 	@Override
 	public void onInitializeClient() {
@@ -72,9 +71,6 @@ public class SeedCaveClient implements ClientModInitializer {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.level == null || mc.player == null) return;
 
-		var cells = CaveScanCache.INSTANCE.cells();
-		if (cells.isEmpty()) return;
-
 		MultiBufferSource consumers = context.consumers();
 		if (consumers == null) return;
 
@@ -86,36 +82,35 @@ public class SeedCaveClient implements ClientModInitializer {
 		VertexConsumer fill = consumers.getBuffer(RenderTypes.debugFilledBox());
 		PoseStack.Pose pose = matrices.last();
 
-		synchronized (CaveScanCache.INSTANCE) {
-			for (AABB box : cells) {
-				drawFilledBox(pose, fill, box);
+		boolean xray = SeedCaveConfig.xray;
+		if (xray) {
+			GL11.glDisable(GL11.GL_DEPTH_TEST); // see wall coatings through terrain
+			GL11.glEnable(GL11.GL_BLEND);
+		}
+		try {
+			synchronized (CaveScanCache.INSTANCE) {
+				List<double[]> faces = CaveScanCache.INSTANCE.faces();
+				for (double[] q : faces) {
+					drawQuad(pose, fill, q);
+				}
+			}
+			// Flush this buffer type or nothing appears
+			if (consumers instanceof MultiBufferSource.BufferSource immediate) {
+				immediate.endBatch(RenderTypes.debugFilledBox());
+			}
+		} finally {
+			if (xray) {
+				GL11.glEnable(GL11.GL_DEPTH_TEST);
 			}
 		}
+	}
 
-		// Flush this buffer type or nothing appears
-		if (consumers instanceof MultiBufferSource.BufferSource immediate) {
-			immediate.endBatch(RenderTypes.debugFilledBox());
+	/** q = 4 corners x (x,y,z) */
+	private static void drawQuad(PoseStack.Pose pose, VertexConsumer c, double[] q) {
+		float a = SeedCaveConfig.fillAlpha;
+		for (int i = 0; i < 12; i += 3) {
+			c.addVertex(pose, (float) q[i], (float) q[i + 1], (float) q[i + 2])
+					.setColor(FILL_R, FILL_G, FILL_B, a);
 		}
-	}
-
-	private static void drawFilledBox(PoseStack.Pose pose, VertexConsumer c, AABB box) {
-		float x0 = (float) box.minX, y0 = (float) box.minY, z0 = (float) box.minZ;
-		float x1 = (float) box.maxX, y1 = (float) box.maxY, z1 = (float) box.maxZ;
-
-		quad(pose, c, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
-		quad(pose, c, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0);
-		quad(pose, c, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0);
-		quad(pose, c, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
-		quad(pose, c, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0);
-		quad(pose, c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1);
-	}
-
-	private static void quad(PoseStack.Pose pose, VertexConsumer c,
-			float ax, float ay, float az, float bx, float by, float bz,
-			float cx, float cy, float cz, float dx, float dy, float dz) {
-		c.addVertex(pose, ax, ay, az).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
-		c.addVertex(pose, bx, by, bz).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
-		c.addVertex(pose, cx, cy, cz).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
-		c.addVertex(pose, dx, dy, dz).setColor(FILL_R, FILL_G, FILL_B, SeedCaveConfig.fillAlpha);
 	}
 }

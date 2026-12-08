@@ -15,11 +15,14 @@ public final class SeedCaveConfig {
 
 	/** Raised so near-surface cavities can appear. */
 	public static int minY = -56;
-	public static int maxY = 80;
+	public static int maxY = 0;   // show only y <= 0 (diamond level and below)
 
-	public static int step = 3;
+	public static int step = 2;
 
 	public static float fillAlpha = 0.22f;
+
+	/** true = draw through terrain (see caves from the surface). false = normal depth test. */
+	public static boolean xray = true;
 	public static float lineAlpha = 0.75f;
 
 	public static int rescanTicks = 15;
