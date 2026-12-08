@@ -26,3 +26,54 @@ jobs:
         with:
           name: seed-cave-overlay
           path: build/libs/*.jar
+
+      # Probe: dump Mojang-mapped signatures of the worldgen classes we need.
+      # Does not affect the mod. Download the "minecraft-signatures" artifact.
+      - name: Dump Minecraft worldgen signatures
+        continue-on-error: true
+        run: |
+          mkdir -p probe
+          JAR=""
+          for j in $(find "$HOME/.gradle/caches" -name "*.jar" 2>/dev/null); do
+            if unzip -l "$j" 2>/dev/null | grep -q "net/minecraft/world/level/levelgen/RandomState.class"; then
+              JAR="$j"; break
+            fi
+          done
+          echo "Using jar: $JAR" | tee probe/info.txt
+          if [ -n "$JAR" ]; then
+            CLASSES="
+              net.minecraft.world.level.levelgen.RandomState
+              net.minecraft.world.level.levelgen.NoiseRouter
+              net.minecraft.world.level.levelgen.NoiseGeneratorSettings
+              net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator
+              net.minecraft.world.level.levelgen.DensityFunction
+              net.minecraft.world.level.levelgen.DensityFunction\$FunctionContext
+              net.minecraft.world.level.levelgen.DensityFunctions
+              net.minecraft.world.level.levelgen.NoiseChunk
+              net.minecraft.world.level.levelgen.WorldgenRandom
+              net.minecraft.world.level.levelgen.Aquifer
+              net.minecraft.world.level.levelgen.carver.CaveWorldCarver
+              net.minecraft.world.level.levelgen.carver.CanyonWorldCarver
+              net.minecraft.world.level.levelgen.carver.CarvingContext
+              net.minecraft.world.level.levelgen.carver.CaveCarverConfiguration
+              net.minecraft.world.level.levelgen.carver.CarvingMask
+              net.minecraft.world.level.levelgen.carver.WorldCarver
+              net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver
+              net.minecraft.world.level.levelgen.carver.CarverConfiguration
+              net.minecraft.world.level.levelgen.synth.NormalNoise
+            "
+            for c in $CLASSES; do
+              echo "===== $c =====" >> probe/signatures.txt
+              javap -p -cp "$JAR" "$c" >> probe/signatures.txt 2>&1 || echo "NOT FOUND: $c" >> probe/signatures.txt
+              echo "" >> probe/signatures.txt
+            done
+          else
+            echo "Mapped Minecraft jar not found in Gradle cache" >> probe/info.txt
+          fi
+
+      - name: Upload signatures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-signatures
+          path: probe/
