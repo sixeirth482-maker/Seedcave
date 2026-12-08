@@ -114,3 +114,32 @@ jobs:
         with:
           name: minecraft-signatures-v2
           path: probe/
+
+      # Probe v3: classes needed to read the integrated server's RandomState / NoiseRouter in singleplayer.
+      - name: Dump singleplayer server signatures
+        continue-on-error: true
+        run: |
+          mkdir -p probe
+          JAR=$(find "$HOME/.gradle/caches" -name "minecraft-merged-*.jar" 2>/dev/null | head -1)
+          if [ -n "$JAR" ]; then
+            CLASSES3="
+              net.minecraft.client.Minecraft
+              net.minecraft.server.MinecraftServer
+              net.minecraft.server.level.ServerLevel
+              net.minecraft.server.level.ServerChunkCache
+              net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator
+              net.minecraft.world.level.chunk.ChunkGenerator
+            "
+            for c in $CLASSES3; do
+              echo "===== $c =====" >> probe/signatures-v3.txt
+              javap -p -cp "$JAR" "$c" >> probe/signatures-v3.txt 2>&1 || echo "NOT FOUND: $c" >> probe/signatures-v3.txt
+              echo "" >> probe/signatures-v3.txt
+            done
+          fi
+
+      - name: Upload signatures v3
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-signatures-v3
+          path: probe/
