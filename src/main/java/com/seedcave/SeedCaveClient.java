@@ -1,8 +1,8 @@
 package com.seedcave;
 
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.opengl.GL11;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -77,41 +77,31 @@ public class SeedCaveClient implements ClientModInitializer {
 		MultiBufferSource consumers = context.consumers();
 		if (consumers == null) return;
 
-		// Prefer context matrix (has camera). Fallback: build from camera position.
-		PoseStack matrices = context.matrixStack();
-		boolean pushedExtra = false;
-		if (matrices == null) {
-			matrices = new PoseStack();
-			Vec3 cam = mc.gameRenderer.getMainCamera().position();
-			matrices.translate(-cam.x, -cam.y, -cam.z);
-			pushedExtra = true;
-		} else {
-			matrices.pushPose();
-			Vec3 cam = context.camera().position();
-			matrices.translate(-cam.x, -cam.y, -cam.z);
-		}
-
-		// Draw through terrain so surface view can see underground cells
-		RenderSystem.disableDepthTest();
-		RenderSystem.enableBlend();
+		// Camera-relative transform built manually (context.camera()/matrixStack() don't exist in 1.21.11)
+		Vec3 cam = mc.gameRenderer.getMainCamera().position();
+		PoseStack matrices = new PoseStack();
+		matrices.translate(-cam.x, -cam.y, -cam.z);
 
 		VertexConsumer fill = consumers.getBuffer(RenderTypes.debugFilledBox());
 		PoseStack.Pose pose = matrices.last();
 
-		synchronized (CaveScanCache.INSTANCE) {
-			for (AABB box : cells) {
-				drawFilledBox(pose, fill, box);
+		// Turn off depth test so cells show through terrain, then restore it.
+		GL11.glDisable(GL11.GL_DEPTH_TEST);
+		GL11.glEnable(GL11.GL_BLEND);
+		try {
+			synchronized (CaveScanCache.INSTANCE) {
+				for (AABB box : cells) {
+					drawFilledBox(pose, fill, box);
+				}
 			}
+
+			// Flush this buffer type or nothing appears
+			if (consumers instanceof MultiBufferSource.BufferSource immediate) {
+				immediate.endBatch(RenderTypes.debugFilledBox());
+			}
+		} finally {
+			GL11.glEnable(GL11.GL_DEPTH_TEST);
 		}
-
-		// Critical: flush this buffer type or nothing appears
-		if (consumers instanceof MultiBufferSource.BufferSource immediate) {
-			immediate.endBatch(RenderTypes.debugFilledBox());
-		}
-
-		RenderSystem.enableDepthTest();
-
-		matrices.popPose();
 	}
 
 	private static void drawFilledBox(PoseStack.Pose pose, VertexConsumer c, AABB box) {
