@@ -13,8 +13,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderTypes;
-import net.minecraft.client.renderer.ShapeRenderer;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.AABB;
@@ -70,7 +69,7 @@ public class SeedCaveClient implements ClientModInitializer {
 		if (cells.isEmpty()) return;
 
 		// Camera comes from the game renderer directly (context.camera() no longer exists).
-		Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
+		Vec3 cam = mc.gameRenderer.getMainCamera().position();
 
 		// Build our own stack; the world-space offset is applied manually below.
 		PoseStack matrices = new PoseStack();
@@ -87,17 +86,31 @@ public class SeedCaveClient implements ClientModInitializer {
 
 		synchronized (CaveScanCache.INSTANCE) {
 			for (AABB box : cells) {
-				// 1.21.x: box drawing moved from LevelRenderer to ShapeRenderer; first arg is PoseStack.Pose.
-				ShapeRenderer.renderLineBox(
-						pose,
-						lines,
-						box.minX, box.minY, box.minZ,
-						box.maxX, box.maxY, box.maxZ,
-						r, g, b, a
-				);
+				drawBox(pose, lines, box, r, g, b, a);
 			}
 		}
 
 		matrices.popPose();
+	}
+
+	/** Draws the 12 edges of an AABB as lines (no dependency on ShapeRenderer). */
+	private static void drawBox(PoseStack.Pose pose, VertexConsumer c, AABB box,
+			float r, float g, float b, float a) {
+		double x0 = box.minX, y0 = box.minY, z0 = box.minZ;
+		double x1 = box.maxX, y1 = box.maxY, z1 = box.maxZ;
+		// 12 edges: 4 along X, 4 along Y, 4 along Z
+		double[][] pts = {
+			{x0,y0,z0, x1,y0,z0}, {x0,y1,z0, x1,y1,z0}, {x0,y0,z1, x1,y0,z1}, {x0,y1,z1, x1,y1,z1},
+			{x0,y0,z0, x0,y1,z0}, {x1,y0,z0, x1,y1,z0}, {x0,y0,z1, x0,y1,z1}, {x1,y0,z1, x1,y1,z1},
+			{x0,y0,z0, x0,y0,z1}, {x1,y0,z0, x1,y0,z1}, {x0,y1,z0, x0,y1,z1}, {x1,y1,z0, x1,y1,z1}
+		};
+		for (double[] e : pts) {
+			float dx = (float) (e[3] - e[0]), dy = (float) (e[4] - e[1]), dz = (float) (e[5] - e[2]);
+			float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+			if (len == 0f) continue;
+			float nx = dx / len, ny = dy / len, nz = dz / len;
+			c.addVertex(pose, (float) e[0], (float) e[1], (float) e[2]).setColor(r, g, b, a).setNormal(pose, nx, ny, nz);
+			c.addVertex(pose, (float) e[3], (float) e[4], (float) e[5]).setColor(r, g, b, a).setNormal(pose, nx, ny, nz);
+		}
 	}
 }
