@@ -4,25 +4,40 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.levelgen.DensityFunction;
 
 /**
  * Holds the last scan. Stores only the EXPOSED faces of open cells (the walls),
  * not the open space itself, so the overlay coats the blocks around a cavity.
- * The scan runs on the integrated server thread so it never touches world
- * generation state from another thread.
+ *
+ * Singleplayer: scan runs on the integrated server thread.
+ * Realms / multiplayer: scan runs on a private background thread using a
+ * DensityFunction built from the seed (never shares state with the game).
  */
 public final class CaveScanCache {
 	public static final CaveScanCache INSTANCE = new CaveScanCache();
+
+	private static final ExecutorService CLIENT_SCAN = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "seedcave-scan");
+		t.setDaemon(true);
+		return t;
+	});
 
 	/** Each entry is one quad: 4 corners x (x,y,z) = 12 doubles. */
 	private final List<double[]> faces = new ArrayList<>();
 	private int cellCount;
 	private volatile boolean busy;
+	private volatile boolean loadingDensity;
+	private volatile DensityFunction clientDensity;
+	private volatile long clientDensitySeed = Long.MIN_VALUE;
+	private volatile String lastError = "";
 	private long lastSeed;
 	private int lastPx, lastPz, lastPy;
 	private int tickCounter;
@@ -35,6 +50,10 @@ public final class CaveScanCache {
 
 	public synchronized int size() {
 		return cellCount;
+	}
+
+	public String lastError() {
+		return lastError;
 	}
 
 	public void tick(BlockPos playerPos) {
@@ -64,30 +83,56 @@ public final class CaveScanCache {
 
 	public void rescan(int px, int py, int pz) {
 		MinecraftServer server = WorldDensity.singleplayerServer();
-		if (server == null) {
-			// Not singleplayer: nothing to read from. Clear and stop.
-			synchronized (this) {
-				faces.clear();
-				cellCount = 0;
-			}
+		if (server != null) {
+			if (busy) return;
+			busy = true;
+			server.execute(() -> {
+				try {
+					DensityFunction fd = WorldDensity.finalDensity(server);
+					if (fd != null) scan(fd, px, py, pz);
+				} catch (Throwable t) {
+					lastError = String.valueOf(t);
+				} finally {
+					busy = false;
+				}
+			});
+			return;
+		}
+
+		// Realms / multiplayer path
+		long seed = SeedCaveConfig.seed;
+		if (clientDensity == null || clientDensitySeed != seed) {
+			if (loadingDensity) return;
+			loadingDensity = true;
+			ResourceManager rm = Minecraft.getInstance().getResourceManager();
+			CLIENT_SCAN.submit(() -> {
+				try {
+					clientDensity = WorldDensity.finalDensityFromSeed(rm, seed);
+					clientDensitySeed = seed;
+					lastError = "";
+				} catch (Throwable t) {
+					lastError = String.valueOf(t);
+				} finally {
+					loadingDensity = false;
+				}
+			});
 			return;
 		}
 		if (busy) return;
 		busy = true;
-		// Run on the server thread so density functions are only touched by their owner.
-		server.execute(() -> {
+		DensityFunction fd = clientDensity;
+		CLIENT_SCAN.submit(() -> {
 			try {
-				scanOnServerThread(server, px, py, pz);
+				scan(fd, px, py, pz);
+			} catch (Throwable t) {
+				lastError = String.valueOf(t);
 			} finally {
 				busy = false;
 			}
 		});
 	}
 
-	private void scanOnServerThread(MinecraftServer server, int px, int py, int pz) {
-		DensityFunction fd = WorldDensity.finalDensity(server);
-		if (fd == null) return;
-
+	private void scan(DensityFunction fd, int px, int py, int pz) {
 		int step = Math.max(1, SeedCaveConfig.step);
 		int radius = Math.max(1, SeedCaveConfig.chunkRadius) * 16;
 		int minY = SeedCaveConfig.minY;
